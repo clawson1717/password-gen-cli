@@ -7,6 +7,7 @@ for cryptographically strong randomness.
 """
 
 import argparse
+import os
 import secrets
 import string
 import sys
@@ -67,6 +68,86 @@ WORD_LIST = [
     "solar", "stellar", "cosmic", "galactic", "atomic", "quantum", "neural", "digital"
 ]
 
+def load_wordlist(filepath: str, min_words: int = 100) -> List[str]:
+    """
+    Load a custom wordlist from a file.
+    
+    Args:
+        filepath: Path to the wordlist file
+        min_words: Minimum number of words required (default: 100)
+    
+    Returns:
+        List of words loaded from the file
+    
+    Raises:
+        FileNotFoundError: If the file doesn't exist
+        PermissionError: If the file is not readable
+        ValueError: If the wordlist has fewer than min_words words
+    """
+    if not os.path.exists(filepath):
+        raise FileNotFoundError(f"Wordlist file not found: {filepath}")
+    
+    if not os.path.isfile(filepath):
+        raise ValueError(f"Wordlist path is not a file: {filepath}")
+    
+    if not os.access(filepath, os.R_OK):
+        raise PermissionError(f"Wordlist file is not readable: {filepath}")
+    
+    words = []
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            for line in f:
+                word = line.strip()
+                # Skip empty lines and comments (lines starting with #)
+                if word and not word.startswith('#'):
+                    words.append(word.lower())
+    except UnicodeDecodeError:
+        raise ValueError(f"Wordlist file must be valid UTF-8 text: {filepath}")
+    
+    # Remove duplicates while preserving order
+    seen = set()
+    unique_words = []
+    for word in words:
+        if word not in seen:
+            seen.add(word)
+            unique_words.append(word)
+    words = unique_words
+    
+    if len(words) < min_words:
+        raise ValueError(
+            f"Wordlist must contain at least {min_words} unique words, "
+            f"but only found {len(words)}"
+        )
+    
+    return words
+
+
+def save_default_wordlist(filepath: str) -> int:
+    """
+    Save the default wordlist to a file.
+    
+    Args:
+        filepath: Path where to save the wordlist
+    
+    Returns:
+        Number of words written
+    
+    Raises:
+        PermissionError: If unable to write to the file
+    """
+    try:
+        with open(filepath, 'w', encoding='utf-8') as f:
+            f.write("# Password Generator CLI - Default Wordlist\n")
+            f.write("# One word per line. Lines starting with # are comments.\n")
+            f.write("# This wordlist contains {} words.\n".format(len(WORD_LIST)))
+            f.write("#\n")
+            for word in WORD_LIST:
+                f.write(f"{word}\n")
+        return len(WORD_LIST)
+    except (IOError, OSError) as e:
+        raise PermissionError(f"Unable to write wordlist to {filepath}: {e}")
+
+
 # Character sets
 UPPERCASE = string.ascii_uppercase
 LOWERCASE = string.ascii_lowercase
@@ -109,9 +190,10 @@ def generate_password(
     return password
 
 
-def generate_passphrase(num_words: int = 6, separator: str = " ") -> str:
+def generate_passphrase(num_words: int = 6, separator: str = " ", wordlist: List[str] = None) -> str:
     """Generate a Diceware-style passphrase."""
-    words = [secrets.choice(WORD_LIST) for _ in range(num_words)]
+    words_source = wordlist if wordlist is not None else WORD_LIST
+    words = [secrets.choice(words_source) for _ in range(num_words)]
     return separator.join(words)
 
 
@@ -215,16 +297,42 @@ def cmd_password(args):
 
 def cmd_passphrase(args):
     """Handle passphrase generation command."""
+    # Handle --save-wordlist option first
+    if args.save_wordlist:
+        try:
+            count = save_default_wordlist(args.save_wordlist)
+            print(f"{Fore.GREEN}✓ Default wordlist saved to: {args.save_wordlist}{Style.RESET_ALL}")
+            print(f"  Words written: {count}")
+            return
+        except PermissionError as e:
+            print(f"{Fore.RED}Error: {e}{Style.RESET_ALL}", file=sys.stderr)
+            sys.exit(1)
+    
+    # Load custom wordlist if specified
+    wordlist = None
+    if args.wordlist:
+        try:
+            wordlist = load_wordlist(args.wordlist)
+            print(f"{Fore.GREEN}✓ Loaded {len(wordlist)} words from custom wordlist{Style.RESET_ALL}")
+        except (FileNotFoundError, PermissionError, ValueError) as e:
+            print(f"{Fore.RED}Error: {e}{Style.RESET_ALL}", file=sys.stderr)
+            sys.exit(1)
+    
     passphrase = generate_passphrase(
         num_words=args.words,
-        separator=args.separator
+        separator=args.separator,
+        wordlist=wordlist
     )
     
     print(f"\n{Fore.CYAN}Generated Passphrase:{Style.RESET_ALL}")
     print(f"{Fore.WHITE}{passphrase}{Style.RESET_ALL}")
     
     # Estimate strength (rough estimation based on word count)
-    entropy = args.words * 10.3  # ~10.3 bits per word for our list
+    # Calculate bits per word based on wordlist size
+    words_source = wordlist if wordlist is not None else WORD_LIST
+    bits_per_word = (len(words_source) - 1).bit_length()
+    entropy = args.words * bits_per_word
+    
     if entropy < 40:
         strength = ("WEAK", Fore.RED)
     elif entropy < 60:
@@ -235,7 +343,7 @@ def cmd_passphrase(args):
         strength = ("VERY STRONG", Fore.CYAN)
     
     print(f"Strength: {strength[1]}{strength[0]}{Style.RESET_ALL}")
-    print(f"Estimated entropy: ~{entropy:.1f} bits")
+    print(f"Estimated entropy: ~{entropy:.1f} bits ({bits_per_word} bits/word × {args.words} words)")
     
     if args.copy:
         if copy_to_clipboard(passphrase):
@@ -322,6 +430,10 @@ Examples:
                               help="Word separator (default: space)")
     phrase_parser.add_argument("-c", "--copy", action="store_true",
                               help="Copy to clipboard")
+    phrase_parser.add_argument("--wordlist", type=str, metavar="PATH",
+                              help="Path to custom wordlist file (one word per line)")
+    phrase_parser.add_argument("--save-wordlist", type=str, metavar="PATH",
+                              help="Save the default wordlist to a file and exit")
     
     # Check command
     check_parser = subparsers.add_parser("check", help="Check password strength")

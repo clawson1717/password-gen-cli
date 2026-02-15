@@ -51,6 +51,19 @@ python src/password_gen.py passphrase --words 5 --separator "-"
 python src/password_gen.py passphrase --copy
 ```
 
+### Using Custom Wordlists
+
+```bash
+# Use a custom wordlist file
+python src/password_gen.py passphrase --wordlist /path/to/my/wordlist.txt
+
+# Save the default wordlist to a file (for reference or modification)
+python src/password_gen.py passphrase --save-wordlist default_words.txt
+
+# Generate passphrase with custom wordlist and save to clipboard
+python src/password_gen.py passphrase --wordlist my_words.txt --words 8 --copy
+```
+
 ### Check Password Strength
 
 ```bash
@@ -72,6 +85,63 @@ python src/password_gen.py check "MyPassword123!"
 - `-w, --words` - Number of words (default: 6)
 - `--separator` - Word separator (default: space)
 - `-c, --copy` - Copy to clipboard
+- `--wordlist PATH` - Path to custom wordlist file (one word per line)
+- `--save-wordlist PATH` - Save the default wordlist to a file and exit
+
+### Wordlist Format
+
+Custom wordlists must meet the following requirements:
+
+- **File format**: Plain text file (UTF-8 encoding)
+- **One word per line**: Each line contains a single word
+- **Minimum size**: At least 100 unique words (for security)
+- **Comments**: Lines starting with `#` are treated as comments and ignored
+- **Duplicates**: Duplicate words are automatically removed
+- **Case**: Words are converted to lowercase
+
+#### Example Custom Wordlist
+
+```bash
+# Create a custom Spanish wordlist
+cat > spanish_words.txt << 'EOF'
+# Spanish Wordlist for Password Generation
+# Minimum 100 words required
+
+casa
+perro
+gato
+árbol
+libro
+mesa
+silla
+puerta
+ventana
+coche
+# ... add at least 90 more words ...
+EOF
+
+# Use the custom wordlist
+python src/password_gen.py passphrase --wordlist spanish_words.txt --words 6
+```
+
+#### Creating a Wordlist from a Text File
+
+```bash
+# Extract words from a text file, clean them up, and create a wordlist
+cat my_book.txt | \
+  tr ' ' '\n' | \
+  tr -d '[:punct:]' | \
+  tr '[:upper:]' '[:lower:]' | \
+  grep -E '^[a-z]{4,12}$' | \
+  sort -u | \
+  head -1000 > my_wordlist.txt
+
+# Verify the wordlist has enough words
+wc -l my_wordlist.txt
+
+# Use your custom wordlist
+python src/password_gen.py passphrase --wordlist my_wordlist.txt
+```
 
 ## Security
 
